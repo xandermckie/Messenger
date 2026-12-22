@@ -6,7 +6,8 @@ class MusicMessenger {
     this.ws = null;
     this.currentUser = null;
     this.cryptoKey = null;   // AES-GCM key derived from room passphrase
-    this.pendingAuth = null; // {type, username, password}
+    this.pendingAuth = null; // {type, username, password}, kept in memory to log back in
+    this.retryDelay = 1000;  // ms until the next reconnect attempt, doubles up to 30s
     this.bind();
   }
 
@@ -63,16 +64,26 @@ class MusicMessenger {
   // Opens the socket and sends the login. The server answers auth_ok or auth_error.
   connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    this.ws = new WebSocket(`${proto}://${location.hostname || 'localhost'}:3000`);
-    this.ws.onopen = () => this.ws.send(JSON.stringify(this.pendingAuth));
+    this.ws?.close(); // a failed login leaves its socket open
+    const ws = this.ws = new WebSocket(`${proto}://${location.hostname || 'localhost'}:3000`);
+    this.ws.onopen = () => ws.send(JSON.stringify(this.pendingAuth));
     this.ws.onmessage = (e) => { try { this.onServer(JSON.parse(e.data)); } catch (err) { console.error(err); } };
-    this.ws.onclose = () => this.system('Disconnected from server');
+    this.ws.onclose = () => {
+      // Ignore sockets we already replaced, and failed logins on the first screen.
+      if (this.ws !== ws || !this.currentUser) return;
+      if (this.retryDelay === 1000) this.system('Connection lost. Reconnecting…'); // say it once
+      setTimeout(() => this.connect(), this.retryDelay);
+      this.retryDelay = Math.min(this.retryDelay * 2, 30000);
+    };
     this.ws.onerror = () => this.authError('Could not reach server. Is it running?');
   }
 
   onServer(d) {
     switch (d.type) {
       case 'auth_ok':
+        this.retryDelay = 1000;
+        this.pendingAuth.type = 'login'; // the account exists now, so never re-register
+        if (this.currentUser) { this.system('Reconnected.'); break; } // keep unsaved typing
         this.currentUser = d.username;
         document.getElementById('loginForm').classList.add('hidden');
         document.getElementById('app').classList.remove('hidden');
@@ -81,7 +92,10 @@ class MusicMessenger {
         document.getElementById('genresInput').value = (d.genres || []).join(', ');
         this.system(`Logged in as ${d.username}.`);
         break;
-      case 'auth_error': this.authError(d.error); break;
+      case 'auth_error':
+        // After login the first screen is hidden, so show the problem in the chat instead.
+        if (this.currentUser) this.system(d.error); else this.authError(d.error);
+        break;
       case 'user_joined': this.system(`🎉 ${d.user} joined`); break;
       case 'user_left': this.system(`👋 ${d.user} left`); break;
       case 'msg': this.onEncryptedMsg(d.user, d.iv, d.ct); break;
@@ -91,11 +105,21 @@ class MusicMessenger {
     }
   }
 
+  // Sends to the server. Returns false, and says so, while disconnected.
+  sendToServer(obj) {
+    if (this.ws.readyState !== WebSocket.OPEN) {
+      this.system('Not connected right now. Try again in a moment.');
+      return false;
+    }
+    this.ws.send(JSON.stringify(obj));
+    return true;
+  }
+
   // ---- profile / music ----
   saveProfile() {
     const parse = (id) => document.getElementById(id).value.split(',').map((s) => s.trim()).filter(Boolean);
-    this.ws.send(JSON.stringify({ type: 'profile', artists: parse('artistsInput'), genres: parse('genresInput') }));
-    this.system('Taste saved — matches updated.');
+    if (this.sendToServer({ type: 'profile', artists: parse('artistsInput'), genres: parse('genresInput') }))
+      this.system('Taste saved — matches updated.');
   }
   // "Song - Artist" with any dash. The spaces are required, so "Jay-Z" stays whole.
   parseSong(text) {
@@ -106,25 +130,23 @@ class MusicMessenger {
     const v = document.getElementById('nowPlayingInput').value.trim();
     if (!v) return;
     const { song, artist } = this.parseSong(v);
-    this.ws.send(JSON.stringify({ type: 'now_playing', song, artist }));
-    document.getElementById('nowPlayingInput').value = '';
+    if (this.sendToServer({ type: 'now_playing', song, artist })) document.getElementById('nowPlayingInput').value = '';
   }
   shareCurrentSong() {
     const v = document.getElementById('nowPlayingInput').value.trim() ||
               prompt('Share a song as "Song - Artist":');
     if (!v) return;
     const { song, artist } = this.parseSong(v);
-    this.ws.send(JSON.stringify({ type: 'share_song', song, artist }));
+    this.sendToServer({ type: 'share_song', song, artist });
   }
 
   // ---- chat ----
   async sendMessage() {
     const input = document.getElementById('messageInput');
     const content = input.value.trim();
-    if (!content || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!content) return;
     const { iv, ct } = await this.encrypt(content);
-    this.ws.send(JSON.stringify({ type: 'msg', iv, ct }));
-    input.value = '';
+    if (this.sendToServer({ type: 'msg', iv, ct })) input.value = '';
     // Our own message echoes back via broadcast; nothing else to do.
   }
   // Decryption fails when the sender used a different room passphrase.

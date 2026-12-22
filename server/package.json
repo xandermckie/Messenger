@@ -5,7 +5,7 @@
   "type": "commonjs",
   "scripts": {
     "start": "node server.js",
-    "test": "node server.js --selftest"
+    "test": "node server.js --selftest && node --test test.js"
   },
   "dependencies": {
     "ws": "^8.23.4"

@@ -34,7 +34,8 @@ Then open `client/index.html` in a browser. Register a username + password and a
 
 To see both sides, open it again in a private window and register a second user with the same room passphrase.
 
-`npm test` runs the crypto + compatibility self-check.
+`npm test` checks passwords and music matching, then starts a real server and tests the
+login limit and that a malformed message cannot crash it.
 
 ## How it works
 
@@ -46,7 +47,10 @@ To see both sides, open it again in a private window and register a second user 
   the same room passphrase can read each other.
 - **Safety** — text from other users is never rendered as HTML, song links are
   built in your own browser instead of trusted from the sender, and one bad
-  message cannot take the server down.
+  message cannot take the server down. After 10 wrong passwords, an address has to
+  wait up to 15 minutes.
+- **Reconnecting** — if the connection drops, the app logs back in by itself and
+  keeps whatever you were typing. Messages sent while you were away are not replayed.
 - **Compatibility** — Jaccard similarity over each user's artists + genres.
 - **Recommendations** — artists liked by your most-compatible peers that you
   don't already list.

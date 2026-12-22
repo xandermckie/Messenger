@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const https = require('node:https');
 const path = require('node:path');
 
-const DB_PATH = path.join(__dirname, 'messenger.db');
+const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'messenger.db'); // tests use a temp file
 const PORT = process.env.PORT || 3000;
 
 // ---- storage ----
@@ -37,6 +37,16 @@ function verifyPassword(pw, stored) {
   // Constant-time compare, so response time does not leak how much matched.
   return crypto.timingSafeEqual(hash, Buffer.from(hashHex, 'hex'));
 }
+
+// ---- login limit ----
+// At most MAX_FAILURES wrong passwords per address, then wait for the reset.
+// Good logins do not reset it, or an attacker could clear it with their own account.
+// shortcut: counts per IP in memory, move it to the proxy or a shared store if this
+// ever runs behind a proxy (everyone would share one IP) or on several servers.
+const MAX_FAILURES = 10;
+const FAILURE_WINDOW_MS = 15 * 60 * 1000;
+const failures = new Map(); // ip -> wrong passwords in this window
+setInterval(() => failures.clear(), FAILURE_WINDOW_MS).unref(); // unref: do not keep the process alive
 
 // ---- music similarity ----
 const norm = (arr) => new Set((arr || []).map((s) => String(s).trim().toLowerCase()).filter(Boolean));
@@ -110,8 +120,14 @@ function handle(ws, msg) {
       if (existing) return send(ws, { type: 'auth_error', error: 'Username taken.' });
       db.prepare('INSERT INTO users (username, pwhash) VALUES (?, ?)').run(username, hashPassword(password));
     } else {
-      if (!existing || !verifyPassword(password, existing.pwhash))
+      const failed = failures.get(ws.ip) || 0;
+      // Check before hashing: hashing is slow on purpose, so guesses would also stall the server.
+      if (failed >= MAX_FAILURES)
+        return send(ws, { type: 'auth_error', error: 'Too many failed logins. Try again in 15 minutes.' });
+      if (!existing || !verifyPassword(password, existing.pwhash)) {
+        failures.set(ws.ip, failed + 1);
         return send(ws, { type: 'auth_error', error: 'Invalid username or password.' });
+      }
     }
     clients.set(ws, { username });
     const p = profileOf(username);
@@ -164,7 +180,8 @@ function start() {
     console.log(`🎵 Music Messenger (ws, no TLS) on port ${PORT} — add key.pem/cert.pem for wss.`);
   }
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
+    ws.ip = req.socket.remoteAddress; // used by the login limit
     // Without a listener, one malformed or oversized frame crashes the whole server.
     // ws closes the bad connection itself.
     ws.on('error', (e) => console.error('socket error:', e.message));
