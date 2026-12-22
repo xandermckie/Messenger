@@ -4,16 +4,35 @@ A small, secure chat app for meeting people with similar music taste. Real
 accounts, end-to-end encrypted chat, and music compatibility/recommendations
 computed from what people actually listen to.
 
+<p align="center">
+  <img src="docs/media/demo.gif" alt="Two browsers chatting: maya and leo share a room passphrase" width="820">
+</p>
+
+*Two separate browsers, side by side. The chat server in between only relays ciphertext.*
+
+<p align="center">
+  <img src="docs/media/sidebar.png" alt="Sidebar showing now playing, a 71% music match, and a recommended artist" width="280">
+</p>
+
+The sidebar compares your artists and genres with everyone online. Here it found a 71% match and recommended Massive Attack.
+
+**Built with:** vanilla JavaScript, the browser's Web Crypto API, Node.js, and SQLite. The server has one dependency, `ws`.
+
 ## Run
 
+Needs a recent Node.js (22.13 or newer), because it uses the built-in `node:sqlite`.
+
 ```bash
-cd server
+git clone https://github.com/xandermckie/Messenger.git
+cd Messenger/server
 npm install
 npm start          # ws on port 3000 (no TLS)
 ```
 
 Then open `client/index.html` in a browser. Register a username + password and a
 **room passphrase**, set your top artists/genres, and chat.
+
+To see both sides, open it again in a private window and register a second user with the same room passphrase.
 
 `npm test` runs the crypto + compatibility self-check.
 
