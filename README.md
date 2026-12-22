@@ -11,7 +11,7 @@ computed from what people actually listen to.
 *Two separate browsers, side by side. The chat server in between only relays ciphertext.*
 
 <p align="center">
-  <img src="docs/media/sidebar.png" alt="Sidebar showing now playing, a 71% music match, and a recommended artist" width="280">
+  <img src="docs/media/app.png" alt="The app: music taste, a 71% match, and a recommendation on the left, chat on the right" width="820">
 </p>
 
 The sidebar compares your artists and genres with everyone online. Here it found a 71% match and recommended Massive Attack.
