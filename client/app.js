@@ -60,6 +60,7 @@ class MusicMessenger {
   }
   authError(msg) { document.getElementById('authError').textContent = msg; }
 
+  // Opens the socket and sends the login. The server answers auth_ok or auth_error.
   connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     this.ws = new WebSocket(`${proto}://${location.hostname || 'localhost'}:3000`);
@@ -85,7 +86,7 @@ class MusicMessenger {
       case 'user_left': this.system(`👋 ${d.user} left`); break;
       case 'msg': this.onEncryptedMsg(d.user, d.iv, d.ct); break;
       case 'now_playing': this.updateNowPlaying(d.user, d.song, d.artist); break;
-      case 'shared_song': this.addSharedSong(d.user, d.song, d.artist, d.url); break;
+      case 'shared_song': this.addSharedSong(d.user, d.song, d.artist); break;
       case 'matches': this.updateMatches(d.scores, d.recommendations); break;
     }
   }
@@ -96,20 +97,24 @@ class MusicMessenger {
     this.ws.send(JSON.stringify({ type: 'profile', artists: parse('artistsInput'), genres: parse('genresInput') }));
     this.system('Taste saved — matches updated.');
   }
+  // "Song - Artist" with any dash. The spaces are required, so "Jay-Z" stays whole.
+  parseSong(text) {
+    const [song, artist = ''] = text.split(/\s+[-–—]\s+/);
+    return { song, artist };
+  }
   setNowPlaying() {
     const v = document.getElementById('nowPlayingInput').value.trim();
     if (!v) return;
-    const [song, artist] = v.split('—').map((s) => s.trim());
-    this.ws.send(JSON.stringify({ type: 'now_playing', song: song || v, artist: artist || '' }));
+    const { song, artist } = this.parseSong(v);
+    this.ws.send(JSON.stringify({ type: 'now_playing', song, artist }));
     document.getElementById('nowPlayingInput').value = '';
   }
   shareCurrentSong() {
     const v = document.getElementById('nowPlayingInput').value.trim() ||
-              prompt('Share a song as "Song — Artist":');
+              prompt('Share a song as "Song - Artist":');
     if (!v) return;
-    const [song, artist] = v.split('—').map((s) => s.trim());
-    const url = 'https://www.google.com/search?q=' + encodeURIComponent(`${song} ${artist || ''} listen`);
-    this.ws.send(JSON.stringify({ type: 'share_song', song: song || v, artist: artist || '', url }));
+    const { song, artist } = this.parseSong(v);
+    this.ws.send(JSON.stringify({ type: 'share_song', song, artist }));
   }
 
   // ---- chat ----
@@ -122,6 +127,7 @@ class MusicMessenger {
     input.value = '';
     // Our own message echoes back via broadcast; nothing else to do.
   }
+  // Decryption fails when the sender used a different room passphrase.
   async onEncryptedMsg(user, iv, ct) {
     let text;
     try { text = await this.decrypt(iv, ct); }
@@ -130,6 +136,8 @@ class MusicMessenger {
   }
 
   // ---- rendering ----
+  // Anything typed by a user goes in through textContent, never innerHTML,
+  // so a message cannot inject HTML or scripts.
   el(html) { const d = document.createElement('div'); d.innerHTML = html; return d.firstElementChild; }
   push(node) {
     const m = document.getElementById('messages');
@@ -151,7 +159,7 @@ class MusicMessenger {
     node.querySelector('.message-content').textContent = content;
     this.push(node);
   }
-  addSharedSong(user, song, artist, url) {
+  addSharedSong(user, song, artist) {
     const node = this.el(
       `<div class="message shared-song-message">
          <div class="message-user"></div>
@@ -165,9 +173,11 @@ class MusicMessenger {
     node.querySelector('.message-user').textContent = `${user} 🎵 shared a song`;
     node.querySelector('.song-title').textContent = song;
     node.querySelector('.song-artist').textContent = artist ? `by ${artist}` : '';
-    node.querySelector('.song-link').href = url;
+    node.querySelector('.song-link').href =
+      'https://www.google.com/search?q=' + encodeURIComponent(`${song} ${artist} listen`);
     this.push(node);
   }
+  // One row per user, reused on every update.
   updateNowPlaying(user, song, artist) {
     const id = 'np-' + encodeURIComponent(user);
     let item = document.getElementById(id);

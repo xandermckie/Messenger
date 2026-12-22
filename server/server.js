@@ -24,6 +24,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS users (
 )`);
 
 // ---- auth (scrypt) ----
+// Stored as "salt:hash". The random salt means two users with the same
+// password still get different hashes.
 function hashPassword(pw) {
   const salt = crypto.randomBytes(16);
   const hash = crypto.scryptSync(pw, salt, 64);
@@ -32,6 +34,7 @@ function hashPassword(pw) {
 function verifyPassword(pw, stored) {
   const [saltHex, hashHex] = stored.split(':');
   const hash = crypto.scryptSync(pw, Buffer.from(saltHex, 'hex'), 64);
+  // Constant-time compare, so response time does not leak how much matched.
   return crypto.timingSafeEqual(hash, Buffer.from(hashHex, 'hex'));
 }
 
@@ -69,6 +72,7 @@ function recommend(me, others) {
 // ---- live connections ----
 const clients = new Map(); // ws -> { username }
 
+// A closed socket can throw here. Ignore it: its 'close' event does the cleanup.
 function send(ws, obj) { try { ws.send(JSON.stringify(obj)); } catch {} }
 function broadcast(obj, exclude) {
   const data = JSON.stringify(obj);
@@ -92,6 +96,7 @@ function pushMatches(ws, username) {
   send(ws, { type: 'matches', scores, recommendations: recommend(me, others) });
 }
 
+// Entry point for every client message. Anything but register/login needs a login.
 function handle(ws, msg) {
   const me = clients.get(ws);
 
@@ -136,11 +141,14 @@ function handle(ws, msg) {
       broadcast({ type: 'now_playing', user: me.username, song: String(msg.song || ''), artist: String(msg.artist || '') });
       break;
     case 'share_song':
-      broadcast({ type: 'shared_song', user: me.username, song: String(msg.song || ''),
-                  artist: String(msg.artist || ''), url: String(msg.url || '') });
+      // No URL here on purpose: a sender could put a javascript: link in it.
+      broadcast({ type: 'shared_song', user: me.username, song: String(msg.song || ''), artist: String(msg.artist || '') });
       break;
   }
 }
+
+// ws allows 100 MB messages by default. Chat text and profiles fit well under this.
+const MAX_PAYLOAD = 64 * 1024;
 
 function start() {
   const certDir = __dirname;
@@ -149,14 +157,17 @@ function start() {
   let wss;
   if (fs.existsSync(keyFile) && fs.existsSync(certFile)) {
     const httpsServer = https.createServer({ key: fs.readFileSync(keyFile), cert: fs.readFileSync(certFile) });
-    wss = new WebSocketServer({ server: httpsServer });
+    wss = new WebSocketServer({ server: httpsServer, maxPayload: MAX_PAYLOAD });
     httpsServer.listen(PORT, () => console.log(`🎵 Music Messenger (wss/TLS) on port ${PORT}`));
   } else {
-    wss = new WebSocketServer({ port: PORT });
+    wss = new WebSocketServer({ port: PORT, maxPayload: MAX_PAYLOAD });
     console.log(`🎵 Music Messenger (ws, no TLS) on port ${PORT} — add key.pem/cert.pem for wss.`);
   }
 
   wss.on('connection', (ws) => {
+    // Without a listener, one malformed or oversized frame crashes the whole server.
+    // ws closes the bad connection itself.
+    ws.on('error', (e) => console.error('socket error:', e.message));
     ws.on('message', (data) => {
       let msg; try { msg = JSON.parse(data); } catch { return; }
       try { handle(ws, msg); } catch (e) { console.error('handler error:', e.message); }

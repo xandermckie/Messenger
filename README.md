@@ -14,7 +14,7 @@ computed from what people actually listen to.
   <img src="docs/media/app.png" alt="The app: music taste, a 71% match, and a recommendation on the left, chat on the right" width="820">
 </p>
 
-The sidebar compares your artists and genres with everyone online. Here it found a 71% match and recommended Massive Attack.
+The sidebar compares your artists and genres with everyone who has an account. Here it found a 71% match and recommended Massive Attack.
 
 **Built with:** vanilla JavaScript, the browser's Web Crypto API, Node.js, and SQLite. The server has one dependency, `ws`.
 
@@ -44,6 +44,9 @@ To see both sides, open it again in a private window and register a second user 
   is derived from the room passphrase with PBKDF2; the passphrase never leaves
   your browser, so the server relays ciphertext it cannot read. Everyone using
   the same room passphrase can read each other.
+- **Safety** — text from other users is never rendered as HTML, song links are
+  built in your own browser instead of trusted from the sender, and one bad
+  message cannot take the server down.
 - **Compatibility** — Jaccard similarity over each user's artists + genres.
 - **Recommendations** — artists liked by your most-compatible peers that you
   don't already list.
